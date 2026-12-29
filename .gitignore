@@ -1,4 +1,8 @@
-/target
-assets
+node_modules
+assets/screenshots/*
+!assets/screenshots/.gitkeep
+.env
+.env.*
+!.env.example
+.DS_Store
 configs
-*.yaml

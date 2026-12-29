@@ -1,16 +1,27 @@
-FROM rust:bookworm AS builder
+FROM oven/bun:debian
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    chromium \
+    fonts-liberation \
+    fonts-noto-color-emoji \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
 
 WORKDIR /app
-COPY ./Cargo.toml ./Cargo.lock ./
-COPY ./src ./src
-RUN cargo build --release
-RUN mkdir -p /assets/screenshots
 
-FROM gcr.io/distroless/cc
-COPY --from=builder /app/target/release/screenshotr /screenshotr
-COPY --from=builder /assets /assets
+COPY package.json bun.lock* ./
+RUN bun install --production --frozen-lockfile
 
-ENV TZ=Asia/Jakarta
-EXPOSE 12009
-USER nonroot
-ENTRYPOINT ["/screenshotr"]
+COPY tsconfig.json ./
+COPY src ./src
+
+ENV NODE_ENV=production
+ENV PORT=12000
+ENV SCREENSHOTS_DIR=/assets/screenshots
+RUN mkdir -p /assets/screenshots && chown -R bun:bun /assets
+
+USER bun
+
+EXPOSE 12000
+
+CMD ["bun", "run", "src/index.ts"]
