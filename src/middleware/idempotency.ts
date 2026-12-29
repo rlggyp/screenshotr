@@ -1,4 +1,5 @@
 import type { MiddlewareHandler } from "hono";
+import { basename } from "node:path";
 import { config } from "../config";
 
 interface CachedEntry {
@@ -70,7 +71,9 @@ export const idempotencyMiddleware: MiddlewareHandler = async (c, next) => {
 
   const cached = getCachedResponse(idempotencyKey);
   if (cached) {
-    const data = cached instanceof Promise ? await cached : cached;
+    c.set("cached", true);
+    const data = (await cached) as { image_url: string };
+    c.set("image", basename(data.image_url));
     return c.json(data);
   }
 

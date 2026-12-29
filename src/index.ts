@@ -1,9 +1,9 @@
 import { Hono } from "hono";
-import { logger } from "hono/logger";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { mkdir } from "node:fs/promises";
 import { config } from "./config";
 import { authMiddleware } from "./middleware/auth";
+import { loggerMiddleware } from "./middleware/logger";
 import {
   idempotencyMiddleware,
   setCachedResponse,
@@ -13,10 +13,12 @@ import {
 import { isAllowedUrl } from "./services/ssrf";
 import { captureScreenshot, type ScreenshotOptions } from "./services/screenshot";
 import { startRetentionWorker } from "./services/retention";
+import { log, sanitizeUrl } from "./services/logger";
 
 export const app = new Hono();
 
-app.use("*", logger());
+app.use("*", loggerMiddleware);
+app.onError((_, c) => c.json({ error: "Internal server error" }, 500));
 
 app.get("/health", c => c.json({ status: "ok" }));
 
@@ -41,6 +43,8 @@ const handleScreenshot = async (c: any) => {
     return c.json({ error: "Invalid request body" }, 400);
   }
 
+  c.set("target_url", sanitizeUrl(body.url));
+
   if (!isAllowedUrl(body.url)) {
     return c.json({ error: "URL not allowed" }, 403);
   }
@@ -60,6 +64,7 @@ const handleScreenshot = async (c: any) => {
     }
 
     const responsePayload = await captureTask;
+    c.set("image", basename(responsePayload.image_url));
 
     if (idempotencyKey) {
       setCachedResponse(idempotencyKey, responsePayload);
@@ -70,7 +75,7 @@ const handleScreenshot = async (c: any) => {
     if (idempotencyKey) {
       deleteCachedResponse(idempotencyKey);
     }
-    console.error("Screenshot error:", err);
+    c.error = err;
     return c.json({ error: "Failed to capture screenshot" }, 500);
   }
 };
@@ -112,7 +117,7 @@ if (process.env.NODE_ENV !== "test") {
     fetch: app.fetch,
   });
 
-  console.log(`Started server: http://localhost:${server.port}`);
+  log("info", "server started", { port: server.port });
 
   const shutdown = () => {
     Bun.WebView.closeAll();

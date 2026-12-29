@@ -14,7 +14,8 @@
 * **Concurrency Limiting:** In-memory asynchronous semaphore to protect system resources from memory spikes.
 * **Configurable Viewport:** Optional `width` and `height` parameters per request, with environment-configurable defaults.
 * **Custom Headers & Cookies:** Inject custom HTTP headers and cookies per request for authenticated dashboards.
-* **Legacy Route Aliases:** `/api/screenshotr` and `/screenshotr/images/:filename` still work, with the new Bearer authentication. See [Migrating from the Rust Version](#migrating-from-the-rust-version).
+* **Structured Logging:** One JSON line per request on stdout, with secrets redacted. See [Logging](#logging).
+* **Legacy Route Aliases:** `/api/screenshotr` and `/screenshotr/images/:filename` are also supported.
 
 ---
 
@@ -184,6 +185,39 @@ docker compose up -d
 
 ---
 
+## Logging
+
+Logs are written to stdout as one JSON object per line. The time and message fields are named `_time` and `_msg`, as VictoriaLogs expects, so the collector only needs to parse each line as JSON.
+
+```json
+{"_time":"2026-12-29T07:10:00.000Z","level":"info","_msg":"request completed","request_id":"6f1c2b0e-8a53-4d0c-9a55-0f5f6f0f7c11","client_ip":"10.0.0.5","forwarded_for":"10.1.2.3","method":"POST","path":"/api/screenshots","status":200,"duration_ms":464,"target_url":"https://dash.example.com/d/abc?token=[REDACTED]","image":"123e4567-e89b-12d3-a456-426614174000.png"}
+```
+
+| Field | Description |
+| :--- | :--- |
+| `level` | `info` (2xx/3xx), `warn` (4xx), or `error` (5xx) |
+| `request_id` | Generated per request and returned in the `X-Request-Id` response header |
+| `client_ip` | Address of the direct connection (the proxy, if there is one) |
+| `forwarded_for` | Raw `X-Forwarded-For` header. Clients can forge it, so do not trust it on its own |
+| `target_url` | Redacted URL to capture. Absent on `cached` responses |
+| `image` | Screenshot filename |
+| `cached` | `true` when answered through `Idempotency-Key` without a new capture |
+| `error_name`, `error_message` | Failure details, with URLs redacted |
+
+Other events are `server started`, `retention completed` (`deleted`, `failed`), and `retention failed`. Successful `/health` requests are not logged.
+
+**Redaction:** the `Authorization` and `Idempotency-Key` headers, the request's own query string, and the `headers` and `cookies` sent in the body are never logged. In `target_url`, credentials and fragments are removed and query values become `[REDACTED]`. URL paths are logged as is, so **do not put secrets in the path**. Image URLs are public, so restrict who can read the logs.
+
+Example VictoriaLogs queries:
+
+```text
+_time:1d level:error
+_time:1d path:="/api/screenshots" status:=403
+_time:7d target_url:"dash.example.com"
+```
+
+---
+
 ## Client Examples
 
 ### cURL
@@ -243,29 +277,6 @@ with urllib.request.urlopen(req) as response:
     result = json.loads(response.read().decode("utf-8"))
     print(f"Screenshot URL: {result['image_url']}")
 ```
-
----
-
-## Migrating from the Rust Version
-
-This service replaces the Rust + Selenium/WebDriver version. The old paths (`/api/screenshotr` and `/screenshotr/images/:filename`) still work, but **existing clients and deployments must be updated**:
-
-| Rust version | Now |
-| :--- | :--- |
-| Basic Auth + `Signature-256`, `Timestamp`, `Nonce` headers | `Authorization: Bearer <API_KEY>` |
-| Nonce replay protection (`replay_protection`) | Removed. The optional `Idempotency-Key` only deduplicates requests |
-| Port `12009` | Port `12000` (set `PORT` to change it) |
-| `image_url` path `/screenshotr/images/...` | `/api/screenshots/...` |
-| `config.yaml` via `CONFIG_FILE` | Environment variables |
-| `hmac_secret`, `basic_auth_users` | `API_KEY` |
-| `allowed_domains` (any hostname suffix) | `ALLOWED_DOMAINS` (exact domain or its subdomains; private IPv4 addresses and `localhost` are always blocked) |
-| `screenshot.page_load_delay_secs` (default `2`) | `PAGE_LOAD_DELAY_SECS` (default `0`) |
-| `screenshot.webdriver_url`, `webdriver_capabilities` | Removed. Use `DEFAULT_WINDOW_WIDTH` and `DEFAULT_WINDOW_HEIGHT` for the window size |
-| `log4rs.yaml` and log files | stdout/stderr (`docker compose logs`) |
-| Automatic click on `#dock-menu-button` | Removed |
-| Screenshots kept forever | Deleted after `RETENTION_DAYS` (default `7`) |
-
-> **Warning:** cleanup also runs at startup. If you mount the old `assets` directory, existing screenshots older than `RETENTION_DAYS` are deleted immediately. Back them up first if you need them.
 
 ---
 
