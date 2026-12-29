@@ -1,0 +1,19 @@
+{
+  "name": "screenshotr",
+  "module": "index.ts",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "API_KEY=test-key ALLOWED_DOMAINS=example.com bun test",
+    "typecheck": "bun check"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^7"
+  },
+  "dependencies": {
+    "hono": "^4.13.19"
+  }
+}
