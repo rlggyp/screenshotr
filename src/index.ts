@@ -11,7 +11,8 @@ import {
   deleteCachedResponse,
 } from "./middleware/idempotency";
 import { isAllowedUrl } from "./services/ssrf";
-import { captureScreenshot, type ScreenshotOptions } from "./services/screenshot";
+import { closeBrowser } from "./services/browser";
+import { captureScreenshot, InvalidSelectorError, type ScreenshotOptions } from "./services/screenshot";
 import { startRetentionWorker } from "./services/retention";
 import { log, sanitizeUrl } from "./services/logger";
 
@@ -31,6 +32,8 @@ const handleScreenshot = async (c: any) => {
     height?: number;
     headers?: Record<string, string>;
     cookies?: Record<string, string> | ScreenshotOptions["cookies"];
+    wait_for?: string;
+    delay?: number;
   };
 
   try {
@@ -49,6 +52,19 @@ const handleScreenshot = async (c: any) => {
     return c.json({ error: "URL not allowed" }, 403);
   }
 
+  const { wait_for: waitFor, delay } = body;
+
+  if (waitFor != null && (typeof waitFor !== "string" || !waitFor.trim())) {
+    return c.json({ error: "wait_for must be a CSS selector" }, 400);
+  }
+
+  if (delay != null && (typeof delay !== "number" || delay < 0 || delay >= config.navigationTimeoutSecs)) {
+    return c.json(
+      { error: `delay must be a number from 0 to less than ${config.navigationTimeoutSecs} seconds` },
+      400
+    );
+  }
+
   const idempotencyKey = c.req.header("Idempotency-Key");
 
   try {
@@ -57,7 +73,9 @@ const handleScreenshot = async (c: any) => {
       height: typeof body.height === "number" ? body.height : undefined,
       headers: body.headers && typeof body.headers === "object" ? body.headers : undefined,
       cookies: body.cookies && typeof body.cookies === "object" ? body.cookies : undefined,
-    }).then(imageUrl => ({ image_url: imageUrl }));
+      waitFor: waitFor ?? undefined,
+      delaySecs: delay ?? undefined,
+    }).then(({ imageUrl, ready }) => ({ image_url: imageUrl, ready }));
 
     if (idempotencyKey) {
       setPendingResponse(idempotencyKey, captureTask);
@@ -74,6 +92,9 @@ const handleScreenshot = async (c: any) => {
   } catch (err: any) {
     if (idempotencyKey) {
       deleteCachedResponse(idempotencyKey);
+    }
+    if (err instanceof InvalidSelectorError) {
+      return c.json({ error: err.message }, 400);
     }
     c.error = err;
     return c.json({ error: "Failed to capture screenshot" }, 500);
@@ -119,8 +140,8 @@ if (process.env.NODE_ENV !== "test") {
 
   log("info", "server started", { port: server.port });
 
-  const shutdown = () => {
-    Bun.WebView.closeAll();
+  const shutdown = async () => {
+    await closeBrowser();
     server.stop(true);
     process.exit(0);
   };

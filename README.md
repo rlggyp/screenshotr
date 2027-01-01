@@ -14,6 +14,8 @@
 * **Concurrency Limiting:** In-memory asynchronous semaphore to protect system resources from memory spikes.
 * **Configurable Viewport:** Optional `width` and `height` parameters per request, with environment-configurable defaults.
 * **Custom Headers & Cookies:** Inject custom HTTP headers and cookies per request for authenticated dashboards.
+* **Isolated Sessions:** Every capture runs in its own browser context, so cookies and storage never reach another request.
+* **Wait for Content:** Optional `wait_for` selector captures as soon as the content appears, with `delay` as the upper limit.
 * **Structured Logging:** One JSON line per request on stdout, with secrets redacted. See [Logging](#logging).
 * **Legacy Route Aliases:** `/api/screenshotr` and `/screenshotr/images/:filename` are also supported.
 
@@ -43,19 +45,34 @@ Capture a screenshot of a specified URL.
   },
   "cookies": {
     "session_id": "session-value-abc"
-  }
+  },
+  "wait_for": "table tbody tr",
+  "delay": 5
 }
 ```
-*(Note: `width`, `height`, `headers`, and `cookies` are optional. Cookies can be formatted as key-value pairs or an array of objects `[{"name": "...", "value": "..."}]`).*
+*(Note: every field except `url` is optional. Cookies can be formatted as key-value pairs or an array of objects `[{"name": "...", "value": "..."}]`).*
+
+**Waiting for content** (time is counted after the page's `load` event):
+
+| `wait_for` | `delay` | Behavior |
+| :--- | :--- | :--- |
+| Set | Set | Captures as soon as the selector matches, or after `delay` seconds at the latest |
+| Set | Omitted | Same, with `PAGE_LOAD_DELAY_SECS` as the limit |
+| Omitted | Set | Waits the full `delay` |
+| Omitted | Omitted | Waits the full `PAGE_LOAD_DELAY_SECS` |
+
+`delay` must be from 0 to less than `NAVIGATION_TIMEOUT_SECS`. Page load, delay and capture together must fit in that timeout. Pick a selector that only exists once the data is there: a table row works, an empty chart container does not.
 
 **Responses:**
 
 * **200 OK**
   ```json
   {
-    "image_url": "http://localhost:12000/api/screenshots/123e4567-e89b-12d3-a456-426614174000.png"
+    "image_url": "http://localhost:12000/api/screenshots/123e4567-e89b-12d3-a456-426614174000.png",
+    "ready": true
   }
   ```
+  `ready` is only present when `wait_for` was sent. `false` means the selector did not appear in time and the image may be incomplete.
 
 * **400 Bad Request**
   ```json
@@ -134,7 +151,7 @@ RETENTION_DAYS=7
 | `ALLOWED_DOMAINS` | - | **YES** | Comma-separated list of allowed domains (fails startup if unset) |
 | `PORT` | `12000` | No | Server listening port |
 | `PUBLIC_BASE_URL` | `http://localhost:12000` | No | Base URL used in generated `image_url` |
-| `PAGE_LOAD_DELAY_SECS` | `0` | No | Extra delay in seconds after `load` event before capturing |
+| `PAGE_LOAD_DELAY_SECS` | `0` | No | Default wait in seconds after the `load` event. The upper limit when `wait_for` is used |
 | `NAVIGATION_TIMEOUT_SECS`| `30` | No | Max execution time before timing out capture task |
 | `SCREENSHOTS_DIR` | `./assets/screenshots` | No | Output directory for screenshot files |
 | `IDEMPOTENCY_TTL_SECS` | `300` | No | Expiration time for cached responses (in seconds) |
